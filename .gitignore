@@ -4,6 +4,7 @@ playground/node_modules
 playground/dist
 playground/.tmp
 playground/.strapi
+playground/.strapi-updater.json
 playground/public/uploads/*
 !playground/public/uploads/.gitkeep
 *.tgz
