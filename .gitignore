@@ -1,0 +1,10 @@
+node_modules
+dist
+playground/node_modules
+playground/dist
+playground/.tmp
+playground/.strapi
+playground/public/uploads/*
+!playground/public/uploads/.gitkeep
+*.tgz
+.DS_Store
