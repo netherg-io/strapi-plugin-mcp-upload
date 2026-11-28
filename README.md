@@ -64,6 +64,7 @@ Callers need `plugin::upload.assets.create` on the file model (same grant as `PO
 ```sh
 npm run build # compile dist/
 npm run verify # strapi-plugin verify
+npm ci --prefix playground # fixture dependencies, required before the e2e run
 npm test # unit + e2e (boots the playground fixture on SQLite)
 ```
 

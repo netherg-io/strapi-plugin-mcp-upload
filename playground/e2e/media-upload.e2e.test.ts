@@ -18,7 +18,7 @@ const { createStrapi } = require('@strapi/strapi') as {
   ) => any;
 };
 
-const PORT = 13497;
+const PORT = Number(process.env.PORT ?? 13497);
 const MCP_URL = `http://127.0.0.1:${PORT}/mcp`;
 
 // 1x1 transparent PNG.
@@ -235,6 +235,9 @@ describe('media_upload over the native MCP server', () => {
       url: `http://127.0.0.1:${PORT}/uploads/e2e-pixel.png`,
     });
     expect(refused.isError).toBe(true);
+    // The guard's refusal, not a download failure: a 404 from the loopback
+    // server must not satisfy this assertion.
+    expect(JSON.stringify(refused)).toMatch(/blocked address/i);
   });
 
   it('downloads a loopback URL once the test-only harness flag allows it', async () => {
