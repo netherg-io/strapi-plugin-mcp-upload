@@ -186,10 +186,14 @@ const defaultRequestPinned: RequestPinnedFn = (
     let res: http.IncomingMessage | null = null;
     const timer = setTimeout(() => {
       // The deadline covers the whole hop, not just the headers: a stalled
-      // body must fail instead of holding the upload open.
+      // body must fail instead of holding the upload open. Reject directly:
+      // some responses (e.g. `101 Switching Protocols`) bypass the response
+      // callback and tear the request down without an 'error', so destroying
+      // alone would leave this hop pending past its deadline.
       const timedOut = new errors.ApplicationError(MCP_UPLOAD_FETCH_FAILED('request timed out'));
       res?.destroy(timedOut);
       req.destroy(timedOut);
+      reject(timedOut);
     }, timeoutMs);
     const done = () => clearTimeout(timer);
     const req = mod.request(

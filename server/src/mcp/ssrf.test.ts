@@ -148,6 +148,28 @@ describe('fetchUrlSafe', () => {
     }
   });
 
+  it('rejects a protocol-switch response at its deadline', async () => {
+    // `101 Switching Protocols` never reaches the response callback and tears
+    // the request down without an 'error': the hop must still reject when its
+    // deadline expires instead of pending past it.
+    const { server, port } = await startServer((_req, res) => {
+      res.writeHead(101, { connection: 'upgrade', upgrade: 'websocket' });
+      res.flushHeaders();
+    });
+    try {
+      await expect(
+        fetchUrlSafe(`http://files.test:${port}/ws`, {
+          maxBytes: 1024,
+          timeoutMs: 300,
+          resolveHost: async () => ['127.0.0.1'],
+          allowPrivate: true,
+        })
+      ).rejects.toThrow(/timed out/);
+    } finally {
+      server.close();
+    }
+  });
+
   it('caps the streamed body even when Content-Length is absent', async () => {
     const payload = 'a'.repeat(4096);
     const { server, port } = await startServer((_req, res) => {
