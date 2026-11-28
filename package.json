@@ -1,8 +1,18 @@
 {
   "name": "strapi-plugin-mcp-upload",
-  "version": "0.0.0",
-  "description": "Adds a media_upload tool to the native Strapi MCP server.",
-  "keywords": [],
+  "version": "0.1.0",
+  "description": "Adds a media_upload tool to Strapi's native MCP server.",
+  "license": "MIT",
+  "author": "netherg-io",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/netherg-io/strapi-plugin-mcp-upload.git"
+  },
+  "homepage": "https://github.com/netherg-io/strapi-plugin-mcp-upload#readme",
+  "bugs": {
+    "url": "https://github.com/netherg-io/strapi-plugin-mcp-upload/issues"
+  },
+  "keywords": ["strapi", "strapi-plugin", "mcp", "upload", "media-library"],
   "type": "commonjs",
   "exports": {
     "./strapi-server": {
@@ -14,26 +24,37 @@
     },
     "./package.json": "./package.json"
   },
-  "files": ["dist"],
+  "files": ["dist", "README.md", "LICENSE"],
   "scripts": {
     "build": "strapi-plugin build",
     "watch": "strapi-plugin watch",
     "watch:link": "strapi-plugin watch:link",
-    "verify": "strapi-plugin verify"
+    "verify": "strapi-plugin verify",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:e2e": "vitest run --project e2e",
+    "test:ts:back": "tsc -p server/tsconfig.json --noEmit"
   },
   "dependencies": {},
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.17.0",
     "@strapi/sdk-plugin": "^5.0.0",
-    "@strapi/strapi": "^5.0.0",
+    "@strapi/strapi": "5.57.0",
     "@strapi/typescript-utils": "^5.0.0",
-    "prettier": "*",
-    "typescript": "*"
+    "@strapi/utils": "5.57.0",
+    "typescript": "^5.4.0",
+    "vitest": "^3.2.0"
   },
   "peerDependencies": {
-    "@strapi/strapi": "^5.0.0"
+    "@strapi/strapi": "^5.47.0"
   },
   "strapi": {
-    "name": "strapi-plugin-mcp-upload",
-    "kind": "plugin"
+    "name": "mcp-upload",
+    "kind": "plugin",
+    "displayName": "MCP Upload",
+    "description": "Adds a media_upload tool to Strapi's native MCP server."
+  },
+  "engines": {
+    "node": ">=18.0.0 <=22.x.x"
   }
 }

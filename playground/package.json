@@ -1,0 +1,17 @@
+{
+  "name": "mcp-upload-playground",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Throwaway Strapi fixture for the media_upload e2e tests. Never published.",
+  "license": "MIT",
+  "type": "commonjs",
+  "scripts": {
+    "develop": "strapi develop",
+    "start": "strapi start"
+  },
+  "dependencies": {
+    "@strapi/strapi": "5.57.0",
+    "better-sqlite3": "12.8.0",
+    "strapi-plugin-mcp-upload": "file:.."
+  }
+}
