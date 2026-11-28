@@ -55,9 +55,17 @@ for (const [subnet, prefix, family] of [
   ['224.0.0.0', 4, 'ipv4'],
   ['ff00::', 8, 'ipv6'],
   // unspecified + limited broadcast
-  ['0.0.0.0', 32, 'ipv4'],
+  ['0.0.0.0', 8, 'ipv4'],
   ['::', 128, 'ipv6'],
   ['255.255.255.255', 32, 'ipv4'],
+  // benchmarking (not globally reachable)
+  ['198.18.0.0', 15, 'ipv4'],
+  // TEST-NET-1/2/3 (documentation, not globally reachable)
+  ['192.0.2.0', 24, 'ipv4'],
+  ['198.51.100.0', 24, 'ipv4'],
+  ['203.0.113.0', 24, 'ipv4'],
+  // reserved (class E)
+  ['240.0.0.0', 4, 'ipv4'],
 ] as Array<[string, number, IpFamily]>) {
   blockList.addSubnet(subnet, prefix, family);
 }
@@ -97,6 +105,7 @@ export interface FetchUrlOptions {
   /** Test-only escape hatch: skip the private-address refusal (default false). */
   allowPrivate?: boolean;
   resolveHost?: ResolveHost;
+  requestPinned?: RequestPinnedFn;
 }
 
 export interface FetchedBytes {
@@ -120,8 +129,22 @@ const parseHttpUrl = (rawUrl: string): URL => {
 
 const fileNameFromResponse = (finalUrl: string, contentDisposition: string | null): string => {
   if (contentDisposition) {
-    const match = contentDisposition.match(/filename\*?=['"]?(?:UTF-\d['"]*)?([^;\r\n"']*)['"]?/i);
-    if (match?.[1]) return path.basename(decodeURIComponent(match[1].trim()));
+    // RFC 5987/6266: only the `filename*` form is percent-encoded. A plain
+    // `filename` may legally contain a literal `%`, so it must not be decoded.
+    const encoded = contentDisposition.match(/filename\*\s*=\s*(?:UTF-8'')?([^;\r\n]*)/i);
+    const rawEncoded = encoded?.[1]?.trim().replace(/^"|"$/g, '');
+    if (rawEncoded) {
+      try {
+        return path.basename(decodeURIComponent(rawEncoded));
+      } catch {
+        // Malformed encoding: fall through to the plain filename or URL.
+      }
+    }
+    // `filename` (without `*`) does not match `filename*=` — the `*`
+    // prevents the `=` from following the name.
+    const plain = contentDisposition.match(/filename\s*=\s*"([^"]*)"|filename\s*=\s*([^;]*)/i);
+    const name = (plain?.[1] ?? plain?.[2])?.trim();
+    if (name) return path.basename(name);
   }
   try {
     const leaf = new URL(finalUrl).pathname.split('/').pop();
@@ -136,21 +159,43 @@ interface PinnedResponse {
   statusCode: number;
   headers: http.IncomingHttpHeaders;
   stream: http.IncomingMessage;
+  /** Clears the per-hop deadline. The caller owns it once the hop resolves. */
+  done: () => void;
 }
 
+/** Injectable hop for tests; the default pins the connection to the checked IP. */
+export type RequestPinnedFn = (
+  parsed: URL,
+  ip: string,
+  timeoutMs: number
+) => Promise<PinnedResponse>;
+
+/** `URL.hostname` keeps IPv6 brackets (`[::1]`); resolution and SNI need them off. */
+const unbracketedHostname = (hostname: string): string =>
+  hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+
 /** One HTTP hop against the pinned IP; redirects are returned, not followed, here. */
-const requestPinned = (
+const defaultRequestPinned: RequestPinnedFn = (
   parsed: URL,
   ip: string,
   timeoutMs: number
 ): Promise<PinnedResponse> =>
   new Promise((resolve, reject) => {
-    const family = net.isIP(ip);
     const mod = parsed.protocol === 'https:' ? https : http;
+    const host = unbracketedHostname(parsed.hostname);
+    let res: http.IncomingMessage | null = null;
+    const timer = setTimeout(() => {
+      // The deadline covers the whole hop, not just the headers: a stalled
+      // body must fail instead of holding the upload open.
+      const timedOut = new errors.ApplicationError(MCP_UPLOAD_FETCH_FAILED('request timed out'));
+      res?.destroy(timedOut);
+      req.destroy(timedOut);
+    }, timeoutMs);
+    const done = () => clearTimeout(timer);
     const req = mod.request(
       {
         protocol: parsed.protocol,
-        host: parsed.hostname,
+        host,
         port: parsed.port || undefined,
         path: `${parsed.pathname}${parsed.search}`,
         method: 'GET',
@@ -166,34 +211,41 @@ const requestPinned = (
           }
         },
       },
-      (res) => resolve({ statusCode: res.statusCode ?? 0, headers: res.headers, stream: res })
+      (response) => {
+        res = response;
+        resolve({ statusCode: response.statusCode ?? 0, headers: response.headers, stream: response, done });
+      }
     );
-    const timer = setTimeout(() => {
-      req.destroy(new errors.ApplicationError(MCP_UPLOAD_FETCH_FAILED('request timed out')));
-    }, timeoutMs);
     req.on('error', (error) => {
-      clearTimeout(timer);
+      done();
       if (error instanceof errors.ApplicationError) reject(error);
       else reject(new errors.ApplicationError(MCP_UPLOAD_FETCH_FAILED(error.message)));
     });
-    req.on('response', () => clearTimeout(timer));
     req.end();
   });
 
 export const fetchUrlSafe = async (
   rawUrl: string,
-  { maxBytes, timeoutMs, allowPrivate = false, resolveHost = defaultResolveHost }: FetchUrlOptions
+  {
+    maxBytes,
+    timeoutMs,
+    allowPrivate = false,
+    resolveHost = defaultResolveHost,
+    requestPinned = defaultRequestPinned,
+  }: FetchUrlOptions
 ): Promise<FetchedBytes> => {
   let current = rawUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const parsed = parseHttpUrl(current);
-    const addresses = await resolveHost(parsed.hostname).catch((error: unknown) => {
-      throw new errors.ApplicationError(
-        MCP_UPLOAD_FETCH_FAILED(
-          `could not resolve ${parsed.hostname}: ${error instanceof Error ? error.message : String(error)}`
-        )
-      );
-    });
+    const addresses = await resolveHost(unbracketedHostname(parsed.hostname)).catch(
+      (error: unknown) => {
+        throw new errors.ApplicationError(
+          MCP_UPLOAD_FETCH_FAILED(
+            `could not resolve ${parsed.hostname}: ${error instanceof Error ? error.message : String(error)}`
+          )
+        );
+      }
+    );
     if (addresses.length === 0) {
       throw new errors.ApplicationError(MCP_UPLOAD_FETCH_FAILED(`could not resolve ${parsed.hostname}`));
     }
@@ -201,22 +253,26 @@ export const fetchUrlSafe = async (
       throw new errors.ApplicationError(`${MCP_UPLOAD_PRIVATE_HOST} (${current})`);
     }
     const response = await requestPinned(parsed, addresses[0]!, timeoutMs);
-    const { statusCode, headers, stream } = response;
+    const { statusCode, headers, stream, done } = response;
     if (statusCode >= 300 && statusCode < 400 && headers.location) {
+      // Release the redirect response before following it or refusing it.
+      stream.destroy();
+      done();
       if (hop === MAX_REDIRECTS) {
         throw new errors.ApplicationError(MCP_UPLOAD_FETCH_FAILED('too many redirects'));
       }
-      stream.destroy();
       current = new URL(headers.location, current).toString();
       continue;
     }
     if (statusCode < 200 || statusCode >= 300) {
       stream.destroy();
+      done();
       throw new errors.ApplicationError(MCP_UPLOAD_FETCH_FAILED(`${current} (${statusCode})`));
     }
     const declared = parseInt(headers['content-length'] ?? '', 10);
     if (Number.isFinite(declared) && declared > maxBytes) {
       stream.destroy();
+      done();
       throw new errors.ApplicationError(
         `File too large: maximum allowed size is ${(maxBytes / 1024 / 1024).toFixed(0)} MiB.`
       );
@@ -233,13 +289,20 @@ export const fetchUrlSafe = async (
         received += buffer.length;
         if (received > maxBytes) {
           stream.destroy();
+          done();
           rejectPromise(tooLarge());
           return;
         }
         chunks.push(buffer);
       });
-      stream.on('end', () => resolvePromise(Buffer.concat(chunks)));
-      stream.on('error', (error: Error) => rejectPromise(error));
+      stream.on('end', () => {
+        done();
+        resolvePromise(Buffer.concat(chunks));
+      });
+      stream.on('error', (error: Error) => {
+        done();
+        rejectPromise(error);
+      });
     });
     return {
       data,
